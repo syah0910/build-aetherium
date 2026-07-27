@@ -1,0 +1,212 @@
+name: Build GKI Locally
+
+on:
+  workflow_call:
+    inputs:
+      TODO:
+        type: string
+      KSU:
+        type: string
+      KSU_SUSFS:
+        type: string
+      KSU_MANUAL_HOOK:
+        type: string
+      LAST_BUILD:
+        type: string
+      KERNEL_VERSION:
+        type: string
+
+  workflow_dispatch:
+    inputs:
+      TODO:
+        description: To do
+        default: "kernel"
+        type: choice
+        options:
+          - "kernel"
+          - "defconfig"
+
+      KSU:
+        description: KernelSU Type
+        default: "yes"
+        type: choice
+        options:
+          - "no"
+          - "yes"
+          - "kamisu"
+
+      KSU_SUSFS:
+        description: Include SUSFS?
+        default: "false"
+        type: choice
+        options:
+          - "true"
+          - "false"
+
+      KSU_MANUAL_HOOK:
+        description: Use KSU Manual Hooks?
+        default: "false"
+        type: choice
+        options:
+          - "true"
+          - "false"
+
+      LAST_BUILD:
+        description: Mark this as last release build?
+        default: "false"
+        type: choice
+        options:
+          - "true"
+          - "false"
+
+      KERNEL_VERSION:
+        description: Which kernel version do you want to build?
+        default: "6.6"
+        type: choice
+        options:
+          - "6.6"
+          - "6.1"
+          - "5.10"
+
+env:
+  MAN_DISABLE: true
+  DEBIAN_FRONTEND: noninteractive
+
+jobs:
+  build:
+    runs-on: self-hosted
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Determine Build Status
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_call" ]; then
+            echo "STATUS=RELEASE" >> "$GITHUB_ENV"
+            echo "TRIGGER=workflow_call" >> "$GITHUB_ENV"
+          else
+            echo "STATUS=BETA" >> "$GITHUB_ENV"
+            echo "TRIGGER=workflow_dispatch" >> "$GITHUB_ENV"
+          fi
+
+      - name: Validate Inputs and Secrets
+        shell: bash
+        env:
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          KSU: ${{ inputs.KSU || github.event.inputs.KSU }}
+          KSU_SUSFS: ${{ inputs.KSU_SUSFS || github.event.inputs.KSU_SUSFS }}
+          KSU_MANUAL_HOOK: ${{ inputs.KSU_MANUAL_HOOK || github.event.inputs.KSU_MANUAL_HOOK }}
+        run: |
+          _error() {
+            echo "ERROR: $*"
+            ret=$((ret + 1))
+          }
+
+          ret=0
+
+          if [[ -z "$TG_CHAT_ID" ]]; then
+            _error "Missing TG_CHAT_ID secret"
+          fi
+
+          if [[ -z "$TG_BOT_TOKEN" ]]; then
+            _error "Missing TG_BOT_TOKEN secret"
+          fi
+
+          if [[ -z "$GH_TOKEN" ]]; then
+            _error "Missing GH_TOKEN secret"
+          fi
+
+          if [[ "$KSU" == "no" && "$KSU_SUSFS" == "true" ]]; then
+            _error "Cannot use SuSFS without KernelSU"
+          fi
+
+          if [[ "$KSU" == "no" && "$KSU_MANUAL_HOOK" == "true" ]]; then
+            _error "Cannot use KSU Manual Hooks without KernelSU"
+          fi
+
+          if [[ "$KSU" == "kamisu" && "$KSU_SUSFS" != "true" ]]; then
+            _error "KamiSU build requires KSU_SUSFS=true"
+          fi
+
+          if [[ "$ret" -gt 0 ]]; then
+            exit "$ret"
+          fi
+
+      - name: Show Runner Info
+        shell: bash
+        run: |
+          echo "Runner: $RUNNER_NAME"
+          echo "OS: $RUNNER_OS"
+          echo "Arch: $RUNNER_ARCH"
+          uname -a
+          nproc
+          free -h
+          df -h
+
+      - name: Set Parallel Jobs
+        shell: bash
+        run: |
+          echo "JOBS=$(nproc --all)" >> "$GITHUB_ENV"
+          echo "MAKEFLAGS=-j$(nproc --all)" >> "$GITHUB_ENV"
+          echo "Using $(nproc --all) threads"
+
+      - name: Ensure python command exists
+        shell: bash
+        run: |
+          set -e
+          if command -v python >/dev/null 2>&1; then
+            python --version
+          elif command -v python3 >/dev/null 2>&1; then
+            mkdir -p "$HOME/.local/bin"
+            ln -sf "$(command -v python3)" "$HOME/.local/bin/python"
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+            "$HOME/.local/bin/python" --version
+          else
+            echo "Python is not installed on this runner"
+            exit 1
+          fi
+
+      - name: Run Build Script
+        shell: bash
+        env:
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          KSU: ${{ inputs.KSU || github.event.inputs.KSU }}
+          KSU_SUSFS: ${{ inputs.KSU_SUSFS || github.event.inputs.KSU_SUSFS }}
+          KSU_MANUAL_HOOK: ${{ inputs.KSU_MANUAL_HOOK || github.event.inputs.KSU_MANUAL_HOOK }}
+          LAST_BUILD: ${{ inputs.LAST_BUILD || github.event.inputs.LAST_BUILD }}
+          TODO: ${{ inputs.TODO || github.event.inputs.TODO }}
+          KVER: ${{ inputs.KERNEL_VERSION || github.event.inputs.KERNEL_VERSION }}
+          JOBS: ${{ env.JOBS }}
+          MAKEFLAGS: ${{ env.MAKEFLAGS }}
+        run: |
+          export GIT_CLONE_PROTECTION_ACTIVE=false
+          find . -maxdepth 1 -type f -name "*.sh" -exec chmod +x {} +
+          find py -type f -name "*.py" -exec chmod +x {} + 2>/dev/null || true
+          ./build2.sh
+
+      - name: Upload Artifacts (ZIP & IMG)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.BASE_NAME || 'build-output' }}-${{ github.run_number }}
+          path: |
+            artifacts/*.zip
+            artifacts/*.img
+          if-no-files-found: warn
+
+      - name: Upload Artifacts (Info File)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: info-${{ github.run_number }}
+          path: artifacts/*.txt
+          if-no-files-found: warn
