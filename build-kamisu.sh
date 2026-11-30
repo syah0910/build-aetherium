@@ -46,8 +46,8 @@ declare -A SUSFS_BRANCHES=(
 )
 
 # Build configuration
-KERNEL_NAME="Aetherium3.6-Eclipse"
-USER="kaminarich"
+KERNEL_NAME="Infinity♾️Burst"
+USER="Maumu Apa ?"
 HOST="KamiSU"
 TIMEZONE="Asia/Jakarta"
 KERNEL_DEFCONFIG="gki_defconfig"
