@@ -623,7 +623,4 @@ create_flashable_zip() {
     # Clone AnyKernel
     log "Cloning AnyKernel3..."
     git clone -q --depth=1 "$ANYKERNEL_REPO" -b "$ANYKERNEL_BRANCH" anykernel
-
-    # Update kernel string
-    if [ "$STATUS" == "BETA" ]; then
   
