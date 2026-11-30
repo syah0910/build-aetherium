@@ -129,7 +129,16 @@ jobs:
         run: |
           export GIT_CLONE_PROTECTION_ACTIVE=false
           chmod +x *.sh py/*.py
-          ./build.sh
+          if [[ $KSU == "kamisu" ]]; then
+              ./build-kamisu.sh
+          fi
+          if [[ $KSU == "yes" ]]; then
+            _error "Please set KernelSU Type to KamiSU"
+          fi
+          if [[ $KSU == "no" ]]; then
+            _error "Please set KernelSU Type to KamiSU"
+          fi
+          
 
       - name: Upload Artifacts (ZIP & IMG)
         uses: actions/upload-artifact@v5
